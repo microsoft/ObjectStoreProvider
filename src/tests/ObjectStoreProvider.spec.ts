@@ -6086,13 +6086,31 @@ describe("Error handling and telemetry", function () {
         stores: [{ name: "test", primaryKeyPath: "id" }],
       };
 
-      function failRequest<T>(error: DOMException): IDBRequest<T> {
+      function requestEvent(type: string, target: EventTarget | null): Event {
+        return Object.defineProperty(new Event(type), "target", {
+          value: target,
+        });
+      }
+
+      function failRequest<T>(
+        error: DOMException | null,
+        eventTarget?: IDBRequest<T> | null
+      ): IDBRequest<T> {
         const request = {
           error,
           onerror: null as ((event: Event) => any) | null,
         } as unknown as IDBRequest<T>;
 
-        setTimeout(() => request.onerror!({ target: request } as Event), 0);
+        setTimeout(
+          () =>
+            request.onerror!(
+              requestEvent(
+                "error",
+                eventTarget === undefined ? request : eventTarget
+              )
+            ),
+          0
+        );
         return request;
       }
 
@@ -6102,7 +6120,10 @@ describe("Error handling and telemetry", function () {
           onsuccess: null as ((event: Event) => any) | null,
         } as unknown as IDBRequest<T>;
 
-        setTimeout(() => request.onsuccess!({ target: request } as Event), 0);
+        setTimeout(
+          () => request.onsuccess!(requestEvent("success", request)),
+          0
+        );
         return request;
       }
 
@@ -6111,17 +6132,17 @@ describe("Error handling and telemetry", function () {
           close: () => {},
           name: "native-error-test",
           objectStoreNames: [],
-        } as IDBDatabase;
+        } as unknown as IDBDatabase;
       }
 
       function getMockedPrimaryKeyIndex(store: Partial<IDBObjectStore>) {
         const provider = new IndexedDbProvider({} as IDBFactory, true);
         const transaction = {
           objectStore: () => ({ name: "test", ...store } as IDBObjectStore),
-        } as IDBTransaction;
+        } as unknown as IDBTransaction;
         (provider as any)._db = {
           transaction: () => transaction,
-        } as IDBDatabase;
+        } as unknown as IDBDatabase;
         (provider as any)._schema = schema;
         (provider as any)._lockHelper = new TransactionLockHelper(schema, true);
 
@@ -6131,6 +6152,40 @@ describe("Error handling and telemetry", function () {
             dbTransaction.getStore("test").openPrimaryKey()
           );
       }
+
+      it("WrapRequest prefers the request error over the event target error", () => {
+        const error = new DOMException("Request failed", "UnknownError");
+        const target = {
+          error: new DOMException("Target failed", "AbortError"),
+        } as IDBRequest;
+
+        return IndexedDbProvider.WrapRequest(failRequest(error, target)).then(
+          () => assert.fail("Expected WrapRequest to reject"),
+          (actualError) => assert.strictEqual(actualError, error)
+        );
+      });
+
+      it("WrapRequest falls back to the event target error", () => {
+        const error = new DOMException("Target failed", "UnknownError");
+        const target = { error } as IDBRequest;
+
+        return IndexedDbProvider.WrapRequest(failRequest(null, target)).then(
+          () => assert.fail("Expected WrapRequest to reject"),
+          (actualError) => assert.strictEqual(actualError, error)
+        );
+      });
+
+      it("WrapRequest preserves the event when no native error is available", () => {
+        const request = {} as IDBRequest;
+        const event = requestEvent("error", null);
+        const result = IndexedDbProvider.WrapRequest(request);
+        request.onerror!(event);
+
+        return result.then(
+          () => assert.fail("Expected WrapRequest to reject"),
+          (actualError) => assert.strictEqual(actualError, event)
+        );
+      });
 
       it("countAll preserves the native count request error", (done) => {
         const error = new DOMException("The count failed", "UnknownError");
@@ -6230,7 +6285,7 @@ describe("Error handling and telemetry", function () {
               } catch {
                 // IndexedDB aborts the transaction after an upgrade handler throws.
               }
-              request.onerror!({ target: request } as Event);
+              request.onerror!(requestEvent("error", request));
             }, 0);
             return request;
           },
@@ -6268,7 +6323,9 @@ describe("Error handling and telemetry", function () {
           },
           deleteDatabase: () => {
             deleteCalled = true;
-            return succeedRequest<void>(undefined) as IDBOpenDBRequest;
+            return succeedRequest<void>(
+              undefined
+            ) as unknown as IDBOpenDBRequest;
           },
         } as unknown as IDBFactory;
 
@@ -6329,7 +6386,7 @@ describe("Error handling and telemetry", function () {
           close: () => {},
           name: "native-delete-error",
           objectStoreNames: [],
-        } as IDBDatabase;
+        } as unknown as IDBDatabase;
 
         provider.deleteDatabase().then(
           () => done(new Error("Expected deleteDatabase to reject")),
@@ -6371,7 +6428,7 @@ describe("Error handling and telemetry", function () {
               new LogWriter(console)
             );
             (transaction as any).error = error;
-            transaction.onerror!({ target: transaction } as Event);
+            transaction.onerror!(requestEvent("error", transaction));
             return token.completionPromise;
           })
           .then(

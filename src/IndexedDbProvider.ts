@@ -83,6 +83,10 @@ const defaultIDBConfigs: IDBConfigs = {
   useGetAllRecordsForGetRange: false,
 };
 
+function getRequestError(req: IDBRequest, event: Event): any {
+  return req.error ?? (event.target as IDBRequest | null)?.error ?? event;
+}
+
 // The DbProvider implementation for IndexedDB.  This one is fairly straightforward since the library's access patterns pretty
 // closely mirror IndexedDB's.  We mostly do a lot of wrapping of the APIs into JQuery promises and have some fancy footwork to
 // do semi-automatic schema upgrades.
@@ -159,13 +163,9 @@ export class IndexedDbProvider extends DbProvider {
         resolve(req.result);
       };
       req.onerror = (ev) => {
-        reject(IndexedDbProvider.getRequestError(req, ev));
+        reject(getRequestError(req, ev));
       };
     });
-  }
-
-  private static getRequestError(req: IDBRequest, event: Event): any {
-    return req.error ?? (event.target as IDBRequest | null)?.error ?? event;
   }
 
   async open(
@@ -528,7 +528,7 @@ export class IndexedDbProvider extends DbProvider {
     const handleUpgradeNeeded = dbOpen.onupgradeneeded;
     dbOpen.onupgradeneeded = (event) => {
       try {
-        handleUpgradeNeeded!(event);
+        handleUpgradeNeeded!.call(dbOpen, event);
       } catch (error) {
         upgradeError = error;
         throw error;
@@ -1601,7 +1601,7 @@ class IndexedDbIndex extends DbIndexFTSFromRangeQueries {
         resolve((<IDBRequest>event.target).result as number);
       };
       req.onerror = (ev) => {
-        reject(IndexedDbProvider.getRequestError(req, ev));
+        reject(getRequestError(req, ev));
       };
     });
   }
@@ -1635,7 +1635,7 @@ class IndexedDbIndex extends DbIndexFTSFromRangeQueries {
         }
       };
       req.onerror = (ev) => {
-        reject(IndexedDbProvider.getRequestError(req, ev));
+        reject(getRequestError(req, ev));
       };
     });
   }
